@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from mcp.server.fastmcp import FastMCP
 from . import core
+from . import scoped_writes
 from . import production_status
 from . import host_gateway
 from . import vps_terminal_gateway
@@ -50,6 +51,22 @@ def crew_write_file(path: str, content: str, expected_sha256: str, repository: s
     """Write UTF-8 code to the active feature branch. Use SHA-256 from crew_read_file; use NEW for a new file."""
     with core.repository_context(repository):
         return core.write_file(path, content, expected_sha256)
+
+@mcp.tool()
+def crew_write_file_scoped(repository: str, branch: str, head: str, path: str,
+                           content: str, expected_sha256: str) -> dict:
+    """Write one operator-allowlisted source file on an exact feature branch and HEAD.
+    Requires the current file SHA-256 (or NEW). No commits, pushes or deployment.
+    A separate authenticated CREW AI relay must enforce the user's exact approval.
+    """
+    return scoped_writes.write_file(repository, branch, head, path, content, expected_sha256)
+
+
+@mcp.tool()
+def crew_verify_file_scoped(repository: str, branch: str, head: str, path: str) -> dict:
+    """Verify the current SHA-256 or NEW at one scoped feature-branch target; no source text."""
+    return scoped_writes.verify_file(repository, branch, head, path)
+
 
 @mcp.tool()
 def crew_apply_patch(patch: str, repository: str = 'crew_games') -> dict:

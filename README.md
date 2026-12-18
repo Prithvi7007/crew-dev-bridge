@@ -194,3 +194,27 @@ PR merge/deployment tools; deploy CREW through your existing controlled workflow
   credentials; test them on a disposable feature branch before real changes.
 - Results aren't cryptographically attested: always review GitHub CI and the
   patch before merging. Never allow unreviewed code to reach production.
+
+### Opt-in exact-target CREW AI source writes
+
+The new scoped write and verification tools are **disabled by default**.
+The Bridge operator must explicitly configure `CREW_SCOPED_WRITE_TARGETS_JSON`
+as a JSON list of exact repository selector, feature branch and source path
+triples. E.g. `[{"repository":"crew_games","branch":"feature/disposable-test","path":"docs/test.md"}]`
+is an illustrative disposable target, not a deployment recommendation.
+
+The scoped write requires the exact active feature branch HEAD and expected
+file SHA-256 (or `NEW` for a missing file in an existing directory). All checks,
+publication, hash verification and audit occur under the shared workspace
+lock. The independent scoped verification tool returns the observed hash
+without returning the source text. No checkout, GitHub mutation, commit,
+push, release or production access is included. Legacy Bridge tools remain
+unchanged. The workspace must remain isolated from other filesystem writers;
+the lock serializes supported Bridge operations, not arbitrary host processes.
+
+Use these scoped operations only through the separately authenticated and
+policy-pinned CREW AI write relay after exact user approval. Do not configure
+real write targets before reviewing the relay, staging with a disposable
+feature branch, and verifying authorization, receipt and rollback behavior.
+If any acknowledgement is lost, reconcile the actual target using the
+verification tool before another write; do not automatically retry.
