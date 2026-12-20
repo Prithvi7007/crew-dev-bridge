@@ -10,7 +10,7 @@ import tempfile
 import time
 
 QUEUE = Path('/queue')
-ALLOWED = {'pytest', 'react_build', 'bridge_syntax', 'wedding_syntax', 'career_test', 'career_syntax', 'bolt_api_tests', 'bolt_desktop_syntax'}
+ALLOWED = {'pytest', 'react_build', 'bridge_syntax', 'wedding_syntax', 'career_test', 'career_syntax', 'bolt_api_tests', 'bolt_desktop_syntax', 'crew_ai_backend_tests', 'crew_ai_js_tests'}
 # Bound the one compiled JS entry, not general source files or other assets.
 FRONTEND_ARTIFACT_MAX = {'app/static/react/player.js': 450_000,
                          'app/static/react/player.css': 250_000}
@@ -65,6 +65,7 @@ def execute(ticket: dict) -> dict:
         'Prithvi7007/Wedding_Website_Final': {'pytest', 'wedding_syntax'},
         'Prithvi7007/Career-intelligence': {'career_test', 'career_syntax'},
         'Prithvi7007/Bolt_ai': {'bolt_api_tests', 'bolt_desktop_syntax'},
+        'Prithvi7007/crew-ai': {'crew_ai_backend_tests', 'crew_ai_js_tests'},
     }
     if repository not in checks_by_repo:
         raise ValueError('Unsupported repository')
@@ -99,6 +100,10 @@ def execute(ticket: dict) -> dict:
             cmd, cwd = ['/opt/bolt-venv/bin/python', '-m', 'pytest', '-q', 'services/api/tests'], working
         elif kind == 'bolt_desktop_syntax':
             cmd, cwd = ['node', '--check', 'apps/desktop/electron/main.cjs'], working
+        elif kind == 'crew_ai_backend_tests':
+            cmd, cwd = ['/opt/crew-ai-venv/bin/python', '-m', 'pytest', '-q'], working
+        elif kind == 'crew_ai_js_tests':
+            cmd, cwd = ['node', '--test', 'tests/test_history_races.mjs', 'tests/test_workspace_races.mjs', 'tests/test_disclosure.mjs'], working
         elif kind == 'career_test':
             cmd, cwd = ['node', '--test'], working
         elif kind == 'career_syntax':
