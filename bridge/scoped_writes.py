@@ -17,7 +17,7 @@ import uuid
 from . import core
 
 ENV = 'CREW_SCOPED_WRITE_TARGETS_JSON'
-REPOSITORIES = frozenset({'crew_games', 'crew-dev-bridge', 'wedding', 'career-intelligence', 'bolt-ai'})
+REPOSITORIES = frozenset({'crew_games', 'crew-dev-bridge', 'wedding', 'career-intelligence', 'bolt-ai', 'crew-ai'})
 PATH_PART = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}')
 HEAD = re.compile(r'[0-9a-f]{40}')
 SHA = re.compile(r'[0-9a-f]{64}')

@@ -5,6 +5,7 @@ Repository source is untrusted: never run it from this process.
 """
 from __future__ import annotations
 
+import base64
 import fcntl
 import hashlib
 import json
@@ -29,12 +30,16 @@ CAREER_REPO = 'Prithvi7007/Career-intelligence'
 CAREER_WORKSPACE = Path(os.environ.get('CAREER_WORKSPACE', '/career-source'))
 BOLT_REPO = 'Prithvi7007/Bolt_ai'
 BOLT_WORKSPACE = Path(os.environ.get('BOLT_WORKSPACE', '/bolt-source'))
+CREW_AI_REPO = 'Prithvi7007/crew-ai'
+CREW_AI_WORKSPACE = Path(os.environ.get('CREW_AI_WORKSPACE', '/crew-ai-source'))
+CREW_AI_REMOTE = 'https://github.com/Prithvi7007/crew-ai.git'
 _ACTIVE_REPOSITORY = ContextVar('crew_active_repository', default='crew_games')
 QUEUE = Path(os.environ.get('CREW_QUEUE', '/queue'))
 TOKEN_FILE = Path(os.environ.get('CREW_GITHUB_TOKEN_FILE', '/run/crew-secrets/github_token'))
 WEDDING_TOKEN_FILE = Path(os.environ.get('WEDDING_GITHUB_TOKEN_FILE', '/run/crew-secrets/wedding_github_token'))
 CAREER_TOKEN_FILE = Path(os.environ.get('CAREER_GITHUB_TOKEN_FILE', '/run/crew-secrets/career_github_token'))
 BOLT_TOKEN_FILE = Path(os.environ.get('BOLT_GITHUB_TOKEN_FILE', '/run/crew-secrets/career_github_token'))
+CREW_AI_TOKEN_FILE = Path(os.environ.get('CREW_AI_GITHUB_TOKEN_FILE', '/run/crew-secrets/crew_ai_github_token'))
 BRANCH_RE = re.compile(r'^feature/[a-z0-9][a-z0-9._/-]{1,70}$')
 # Only verified, production-facing CREW frontend build artifacts have
 # fixed output-size contracts. Ordinary application source files and
@@ -62,7 +67,9 @@ class BridgeError(Exception):
 @contextmanager
 def repository_context(repository: str = 'crew_games'):
     """Select only the fixed repositories, isolated per request/thread."""
-    if repository not in ('crew_games', 'crew-dev-bridge', 'wedding', 'career-intelligence', 'bolt-ai'):
+    if repository in (CREW_AI_REPO, 'crew_ai'):
+        repository = 'crew-ai'
+    if repository not in ('crew_games', 'crew-dev-bridge', 'wedding', 'career-intelligence', 'bolt-ai', 'crew-ai'):
         raise BridgeError('Unsupported repository')
     token = _ACTIVE_REPOSITORY.set(repository)
     try:
@@ -74,13 +81,13 @@ def repository_context(repository: str = 'crew_games'):
 def _repo() -> str:
     selected = _ACTIVE_REPOSITORY.get()
     return {'crew_games': REPO, 'crew-dev-bridge': BRIDGE_REPO,
-            'wedding': WEDDING_REPO, 'career-intelligence': CAREER_REPO, 'bolt-ai': BOLT_REPO}[selected]
+            'wedding': WEDDING_REPO, 'career-intelligence': CAREER_REPO, 'bolt-ai': BOLT_REPO, 'crew-ai': CREW_AI_REPO}[selected]
 
 
 def _workspace() -> Path:
     selected = _ACTIVE_REPOSITORY.get()
     return {'crew_games': WORKSPACE, 'crew-dev-bridge': BRIDGE_WORKSPACE,
-            'wedding': WEDDING_WORKSPACE, 'career-intelligence': CAREER_WORKSPACE, 'bolt-ai': BOLT_WORKSPACE}[selected]
+            'wedding': WEDDING_WORKSPACE, 'career-intelligence': CAREER_WORKSPACE, 'bolt-ai': BOLT_WORKSPACE, 'crew-ai': CREW_AI_WORKSPACE}[selected]
 
 
 def _base_branch() -> str:
@@ -127,19 +134,50 @@ def validate_branch(name: str) -> str:
     return name
 
 
-def _git(*args: str, input: str | None = None, timeout: int = 30) -> str:
+def _git(*args: str, input: str | None = None, timeout: int = 30, private_crewai_fetch: bool = False) -> str:
     if not _workspace().is_dir():
         raise BridgeError('Workspace missing: run bootstrap first')
-    # Do not pass bridge credentials to a subprocess. Disable hooks and pagers.
+    # No credentials for normal Git subprocesses. The sole private-repo
+    # fetch exception below is pinned to CREW AI's HTTPS remote.
+    # Disable hooks and pagers.
     env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': '/tmp',
            'LANG': 'C.UTF-8', 'GIT_TERMINAL_PROMPT': '0',
            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_OPTIONAL_LOCKS': '0'}
+    if private_crewai_fetch:
+        expected = ('-c', 'http.followRedirects=false', '-c', 'credential.helper=',
+                    'fetch', '--no-tags', '--no-recurse-submodules', CREW_AI_REMOTE)
+        if _ACTIVE_REPOSITORY.get() != 'crew-ai' or args[:-1] != expected or not args[-1].startswith('refs/heads/'):
+            raise BridgeError('Private fetch must target the exact CREW AI remote')
+        validate_branch(args[-1].removeprefix('refs/heads/'))
+        token = CREW_AI_TOKEN_FILE.read_text().strip() if CREW_AI_TOKEN_FILE.is_file() else ''
+        if not token:
+            raise BridgeError('CREW AI repository credential not provisioned')
+        # Header is set only in this subprocess's environment, not in the
+        # command line, the remote URL, or persisted Git configuration.
+        auth_header = 'Authorization: Basic ' + base64.b64encode(('x-access-token:' + token).encode()).decode()
+        env.update(GIT_CONFIG_COUNT='1',
+                   GIT_CONFIG_KEY_0='http.' + CREW_AI_REMOTE + '.extraHeader',
+                   GIT_CONFIG_VALUE_0=auth_header)
     proc = subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat',
                            '-c', 'diff.external=', *args], cwd=_workspace(),
                           input=input, capture_output=True, text=True, timeout=timeout, env=env)
     if proc.returncode:
+        if private_crewai_fetch:
+            # Never return Git transport diagnostics for authenticated fetches.
+            raise BridgeError('Authenticated CREW AI fetch failed; check repository credential and branch')
         raise BridgeError(f'Git command failed: {proc.stderr.strip()[:600]}')
     return proc.stdout.strip()
+
+
+def _fetch_feature_branch(name: str) -> None:
+    validate_branch(name)
+    ref = 'refs/heads/' + name
+    if _ACTIVE_REPOSITORY.get() == 'crew-ai':
+        _git('-c', 'http.followRedirects=false', '-c', 'credential.helper=',
+             'fetch', '--no-tags', '--no-recurse-submodules', CREW_AI_REMOTE,
+             ref, timeout=60, private_crewai_fetch=True)
+    else:
+        _git('fetch', '--no-tags', 'origin', ref, timeout=60)
 
 
 @contextmanager
@@ -242,7 +280,8 @@ def diff() -> dict:
 
 def github_request(method: str, endpoint: str, payload: dict | None = None) -> dict:
     token_file = {'wedding': WEDDING_TOKEN_FILE,
-                  'career-intelligence': CAREER_TOKEN_FILE, 'bolt-ai': BOLT_TOKEN_FILE}.get(_ACTIVE_REPOSITORY.get(), TOKEN_FILE)
+                  'career-intelligence': CAREER_TOKEN_FILE, 'bolt-ai': BOLT_TOKEN_FILE,
+                  'crew-ai': CREW_AI_TOKEN_FILE}.get(_ACTIVE_REPOSITORY.get(), TOKEN_FILE)
     if not token_file.is_file():
         raise BridgeError('GitHub credential not provisioned: add repository-scoped token')
     token = token_file.read_text().strip()
@@ -271,8 +310,7 @@ def create_branch(name: str) -> dict:
         base = github_request('GET', 'git/ref/heads/' + _base_branch())
         sha = base['object']['sha']
         github_request('POST', 'git/refs', {'ref': f'refs/heads/{name}', 'sha': sha})
-        # Only fetch public branch content; authentication is not passed to git.
-        _git('fetch', '--no-tags', 'origin', f'refs/heads/{name}', timeout=60)
+        _fetch_feature_branch(name)
         _git('checkout', '-B', name, 'FETCH_HEAD')
         audit('create_branch', branch=name, base=sha)
         return {'branch': name, 'base_sha': sha}
@@ -321,7 +359,8 @@ def start_check(kind: str) -> dict:
               'crew-dev-bridge': ('pytest', 'bridge_syntax'),
               'wedding': ('pytest', 'wedding_syntax'),
               'career-intelligence': ('career_test', 'career_syntax'),
-              'bolt-ai': ('bolt_api_tests', 'bolt_desktop_syntax')}
+              'bolt-ai': ('bolt_api_tests', 'bolt_desktop_syntax'),
+              'crew-ai': ('crew_ai_backend_tests', 'crew_ai_js_tests')}
     allowed = checks[_ACTIVE_REPOSITORY.get()]
     if kind not in allowed:
         raise BridgeError('Unsupported check kind for selected repository')
@@ -471,7 +510,8 @@ def commit_and_push(message: str) -> dict:
                     'crew-dev-bridge': ('pytest', 'bridge_syntax'),
                     'wedding': ('pytest', 'wedding_syntax'),
                     'career-intelligence': ('career_test', 'career_syntax'),
-                    'bolt-ai': ('bolt_api_tests', 'bolt_desktop_syntax')}[_ACTIVE_REPOSITORY.get()]
+                    'bolt-ai': ('bolt_api_tests', 'bolt_desktop_syntax'),
+                    'crew-ai': ('crew_ai_backend_tests', 'crew_ai_js_tests')}[_ACTIVE_REPOSITORY.get()]
         if not all(_check_passed(kind, current) for kind in required):
             raise BridgeError(f'Both {required[0]} and {required[1]} must pass for the current changes')
         local_sha = _git('rev-parse', 'HEAD')
@@ -498,7 +538,7 @@ def commit_and_push(message: str) -> dict:
         new_tree = github_request('POST', 'git/trees', {'base_tree': previous['tree']['sha'], 'tree': tree})
         commit = github_request('POST', 'git/commits', {'message': message, 'tree': new_tree['sha'], 'parents': [local_sha]})
         github_request('PATCH', 'git/refs/heads/' + active, {'sha': commit['sha'], 'force': False})
-        _git('fetch', '--no-tags', 'origin', 'refs/heads/' + active, timeout=60)
+        _fetch_feature_branch(active)
         _git('reset', '--hard', 'FETCH_HEAD')
         # Ensure untracked files that were added in the commit don't linger.
         for path in paths:

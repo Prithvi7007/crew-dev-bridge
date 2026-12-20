@@ -1,4 +1,10 @@
 # Build context must be a pinned checkout of crew_games, never the production app.
+# CREW AI CI uses Python 3.12; install its reviewed dependency pins in
+# a distinct trusted build stage rather than from a feature-branch snapshot.
+FROM python:3.12-slim-bookworm AS crew-ai-test
+COPY runner/crew-ai-requirements.txt /tmp/crew-ai-requirements.txt
+RUN python3.12 -m venv --copies /opt/crew-ai-venv \
+    && /opt/crew-ai-venv/bin/pip install --no-cache-dir -r /tmp/crew-ai-requirements.txt
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv python3-pip git && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/crew_requirements.txt
@@ -13,6 +19,12 @@ RUN cd /opt/frontend && npm ci
 ARG CREW_MOTION_VERSION=14.6.0
 RUN cd /opt/frontend && npm install --no-save --no-package-lock --ignore-scripts "motion@${CREW_MOTION_VERSION}" \
     && node -e "if (require('./node_modules/motion/package.json').version !== '${CREW_MOTION_VERSION}') process.exit(1)"
+# Keep the existing Debian Python and all existing repository environments.
+COPY --from=crew-ai-test /usr/local/bin/python3.12 /usr/local/bin/python3.12
+COPY --from=crew-ai-test /usr/local/lib/libpython3.12.so.1.0 /usr/local/lib/libpython3.12.so.1.0
+COPY --from=crew-ai-test /usr/local/lib/python3.12 /usr/local/lib/python3.12
+COPY --from=crew-ai-test /opt/crew-ai-venv /opt/crew-ai-venv
+RUN ldconfig && /opt/crew-ai-venv/bin/python -c "import sys, pytest, fastapi, langgraph, sqlite_vec; assert sys.version_info[:2] == (3, 12)"
 WORKDIR /opt/worker
 COPY runner/bolt-requirements.txt /tmp/bolt-requirements.txt
 RUN python3 -m venv /opt/bolt-venv && /opt/bolt-venv/bin/pip install --no-cache-dir -r /tmp/bolt-requirements.txt
