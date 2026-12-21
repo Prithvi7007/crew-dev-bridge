@@ -1,0 +1,23 @@
+[Unit]
+Description=Operator-approved CREW AI code release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/lib/crew-ai-release/crew_ai_release_agent.py activate
+TimeoutStartSec=45min
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/crew-ai /var/lib/crew-ai-release /var/backups/crew-ai-release /run/crew-ai-inference
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+# Intentionally no Install section: this runs only on an operator request.
