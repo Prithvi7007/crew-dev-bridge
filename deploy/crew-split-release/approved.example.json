@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "repository": "Prithvi7007/crew-split",
+  "approval_id": "REPLACE_WITH_FRESH_RANDOM_32_HEX",
+  "pr": 42,
+  "previous_sha": "1dc5138450e0fcae58356b61ed2b39a9985a535b",
+  "merged_sha": "71d80f02ed2d810e801d9ecea489a5c054a84e96",
+  "tested_head": "2f1e5a489fe51c18658b2d463aecaa2c9bfa1f0a",
+  "tree_sha": "ff473bd734c600ccca95e32cebe1899cb4fa64f5",
+  "image_id": "sha256:978d47e6a7df73c4ead5e037b8604fbc2214a1e60d32de61e2f1a016ac2f04f5",
+  "acceptance_sha256": "0411847ddf497f1d9b125c74c30f9ca6df062ff1edc52bc86a19057faf19e9ea",
+  "script_sha256": "REPLACE_WITH_OPERATOR_REVIEWED_SCRIPT_HASH",
+  "proof_sha256": "REPLACE_WITH_FRESH_AUTHENTICATED_MERGE_PROOF_HASH",
+  "expires_epoch": 0
+}
