@@ -13,6 +13,11 @@ CREW AI is a private development-only target; see [CREW AI activation](docs/crew
 > tools remain available for compatibility but are not the supported release path.
 
 
+> **CREW Split production releases (opt-in):** A dedicated zero-argument release
+> trigger can queue an exact, independently root-approved offline promotion.
+> See [the operator installation and approval guide](deploy/crew-split-release/README.md).
+> The general VPS terminal and existing release operations are unchanged.
+
 > **REA Lite integration (opt-in):** Reuse the existing CREW Secure MCP Tunnel
 > for three tightly scoped REA tools, backed by a separately approved
 > unprivileged host Unix-socket relay. This does not expose REA's 229 upstream

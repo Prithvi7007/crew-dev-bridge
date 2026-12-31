@@ -1,0 +1,36 @@
+[Unit]
+Description=Dedicated operator-approved CREW Split release agent
+After=network-online.target docker.service
+Wants=network-online.target
+ConditionPathExists=/usr/local/lib/crew-split-release/crew_split_release_agent.py
+
+[Service]
+Type=simple
+User=root
+Group=986
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/lib/crew-split-release/crew_split_release_agent.py
+RuntimeDirectory=crew-split-release
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=crew-split-release
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+KillMode=control-group
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/opt/crew-split /var/backups/crew-split /var/lib/crew-split-release /run/crew-split-release
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+TasksMax=128
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target
