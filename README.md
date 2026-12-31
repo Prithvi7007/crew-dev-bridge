@@ -67,7 +67,7 @@ resource-server authorization before use.
 | `crew_commit_and_push` | Create GitHub commit only after BOTH checks pass |
 | `crew_open_draft_pr` | Open draft PR into main; never merges |
 
-### Restrictions
+### Source development restrictions
 
 - Fixed, allowlisted repositories only: CREW, the development bridge, and Wedding V3. all three repositories target `main`.
 - All writes require an active `feature/*` branch.
@@ -79,6 +79,20 @@ resource-server authorization before use.
 - Both offline pytest and Vite build must pass on the **exact current working-tree fingerprint** before pushing.
 - Important actions are auditable at `audit/events.jsonl` (gateway-only mount).
 - The container isolation is defense in depth, **not a replacement for VM isolation and CI review**.
+
+### Opt-in VPS maintenance
+
+The separate root-capable terminal can perform production maintenance such as
+checking upload configuration, toggling feature flags, restarting the affected
+service on its current image and verifying the change. Use `crew_vps_prepare`,
+show the exact command, SHA-256 and effects, and obtain explicit chat approval
+before submitting its matching ticket and digest to `crew_vps_execute`.
+A changed command requires fresh review. Check `crew_vps_job_status` before
+considering a retry. A ticket does not prove approval.
+
+These are MCP instructions for the client. They do not add host-side enforcement.
+Keep releases on their dedicated paths and do not change Bridge authorization
+through the terminal. The restricted `crew_vps_exec` diagnostic is unchanged.
 
 ## Setup (VPS operator)
 
