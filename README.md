@@ -238,3 +238,7 @@ real write targets before reviewing the relay, staging with a disposable
 feature branch, and verifying authorization, receipt and rollback behavior.
 If any acknowledgement is lost, reconcile the actual target using the
 verification tool before another write; do not automatically retry.
+
+## Manifest delivery (optional)
+
+See [existing-agent exact manifest delivery](docs/manifest-delivery.md) for the independently qualified, plan-bound delivery path. Existing release tools and default behavior are unchanged.

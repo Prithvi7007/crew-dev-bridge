@@ -27,7 +27,7 @@ mcp = FastMCP(
         'Maintenance includes configuration checks, feature flags, restarting an affected service '
         'on its existing image and scoped verification. Never use the terminal to deploy releases '
         'or change Bridge authorization. '
-        'Only the fixed auto-release trigger may request the existing verified release watcher. '
+        'The existing crew release operations support enrolled manifest targets only through the dedicated release agent. A typed request is not user authorization; show the exact plan and require the independent approved release record. The fixed auto-release trigger still requests the legacy verified watcher. '
         'The separate fixed crew_split_release_execute operation may request the independently '
         'installed CREW Split agent only with an exact one-use root-administrator-approved offline '
         'package and explicit chat authorization. '
@@ -506,31 +506,32 @@ def wedding_release_status() -> dict:
 # BEGIN REUSABLE CREW RELEASE: operations are authorized by a root-owned
 # independently installed host agent and GitHub main's successful CI.
 @mcp.tool()
-def crew_release_capabilities() -> dict:
-    """Check whether the reusable, backed-up production release agent is installed."""
-    return release_gateway.call("capabilities")
+def crew_release_capabilities(target: str | None = None) -> dict:
+    """Inspect the retained CREW release agent, or an explicitly enrolled manifest target."""
+    return release_gateway.call("capabilities") if target is None else release_gateway.call("capabilities",target)
 
 
 @mcp.tool()
-def crew_release_plan() -> dict:
-    """Preview the live production revision, GitHub main SHA and required CI gate."""
-    return release_gateway.call("plan")
+def crew_release_plan(target: str | None = None) -> dict:
+    """Preview the legacy CREW release or exact independently qualified target plan."""
+    return release_gateway.call("plan") if target is None else release_gateway.call("plan",target)
 
 
 @mcp.tool()
-def crew_release_execute() -> dict:
-    """Queue release of verified merged main: backup, rehearse, migrate, deploy, verify.
+def crew_release_execute(target: str | None = None, plan_digest: str | None = None) -> dict:
+    """Queue legacy CREW or a preapproved enrolled target's exact delivery plan.
 
-    No commands, SHAs, paths or arbitrary arguments. A separate root-owned agent
-    handles preflight, CI, backups, staging, and rollback in an audited job.
+    Show the exact target/plan and effects for approval. The existing independent
+    root gate verifies the owner-signed release, protected CI, merge, and rollback.
+    No code, commands, paths, or approval bytes are accepted.
     """
-    return release_gateway.call("start")
+    return release_gateway.call("start") if target is None and plan_digest is None else release_gateway.call("start",target,plan_digest)
 
 
 @mcp.tool()
-def crew_release_status() -> dict:
-    """Read the current verified release job's phase and outcome."""
-    return release_gateway.call("status")
+def crew_release_status(target: str | None = None) -> dict:
+    """Read legacy release status or the selected manifest target's durable outcome."""
+    return release_gateway.call("status") if target is None else release_gateway.call("status",target)
 # END REUSABLE CREW RELEASE
 
 
