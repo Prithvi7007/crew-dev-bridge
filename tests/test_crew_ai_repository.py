@@ -69,6 +69,30 @@ class CrewAIRepositoryTests(unittest.TestCase):
             with self.assertRaisesRegex(core.BridgeError, 'Unsupported check'):
                 core.start_check('crew_ai_backend_tests')
 
+    def test_legacy_pytest_alias_cannot_replace_js_gate(self):
+        with core.repository_context('crew-ai'):
+            result = core.start_check('pytest')
+            self.assertEqual(result['kind'], 'crew_ai_backend_tests')
+            ticket = json.loads((core.QUEUE / 'jobs' / (result['job_id'] + '.json')).read_text())
+            self.assertEqual(ticket['kind'], 'crew_ai_backend_tests')
+            core.write_file('new.txt', 'compatibility', 'NEW')
+            # A legacy/backend pass alone must not allow a commit.
+            with patch.object(core, '_check_passed', side_effect=lambda kind, _: kind == 'crew_ai_backend_tests'):
+                with self.assertRaisesRegex(core.BridgeError, 'Both crew_ai_backend_tests and crew_ai_js_tests'):
+                    core.commit_and_push('test: backend alone is not enough')
+
+    def test_live_private_fetch_transport_is_hardened(self):
+        with patch.object(core.subprocess, 'run', return_value=Mock(returncode=0, stdout='')) as run:
+            with core.repository_context('crew-ai'):
+                core._fetch_feature_branch('feature/test-private')
+                argv = run.call_args.args[0]
+                env = run.call_args.kwargs['env']
+                self.assertIn('protocol.allow=never', argv)
+                self.assertIn('protocol.https.allow=always', argv)
+                self.assertEqual(env['GIT_CONFIG_GLOBAL'], '/dev/null')
+                self.assertEqual(env['PATH'], '/usr/bin:/bin')
+                self.assertEqual(env['GIT_CONFIG_KEY_0'], 'http.' + core.CREW_AI_REMOTE + '.extraHeader')
+
     def test_dedicated_github_token(self):
         response = Mock(status_code=200, content=b'{}')
         response.json.return_value = {}
