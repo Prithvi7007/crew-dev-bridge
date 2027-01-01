@@ -9,6 +9,7 @@ from . import host_gateway
 from . import vps_terminal_gateway
 from . import rea_gateway
 from . import release_gateway
+from . import generic_release
 from . import wedding_reporting_gateway
 from . import wedding_release_gateway
 from . import crew_split_release_gateway
@@ -27,6 +28,9 @@ mcp = FastMCP(
         'on its existing image and scoped verification. Never use the terminal to deploy releases '
         'or change Bridge authorization. '
         'Only the fixed auto-release trigger may request the existing verified release watcher. '
+        'For independently operator-enabled generic releases, use crew_release_plan and show the exact '
+        'repository, revision, environment, plan digest and effects; obtain explicit chat approval before '
+        'crew_release_execute with that matching digest. Never replay an uncertain dispatch. '
         'The separate fixed crew_split_release_execute operation may request the independently '
         'installed CREW Split agent only with an exact one-use root-administrator-approved offline '
         'package and explicit chat authorization. '
@@ -489,31 +493,50 @@ def wedding_release_status() -> dict:
 # BEGIN REUSABLE CREW RELEASE: operations are authorized by a root-owned
 # independently installed host agent and GitHub main's successful CI.
 @mcp.tool()
-def crew_release_capabilities() -> dict:
-    """Check whether the reusable, backed-up production release agent is installed."""
+def crew_release_capabilities(repository: str | None = None) -> dict:
+    """Check legacy release capabilities or the optional repository release plan."""
+    if repository is not None:
+        return generic_release.plan(repository)
     return release_gateway.call("capabilities")
 
 
 @mcp.tool()
-def crew_release_plan() -> dict:
-    """Preview the live production revision, GitHub main SHA and required CI gate."""
+def crew_release_plan(repository: str | None = None) -> dict:
+    """Preview a fixed legacy release, or a generic exact-revision GitHub release plan.
+
+    Generic mode requires an independently configured owner-scoped Actions token,
+    protected main, successful qualification and an existing production workflow.
+    No VPS shell, paths, credential creation or app registration.
+    """
+    if repository is not None:
+        return generic_release.plan(repository)
     return release_gateway.call("plan")
 
 
 @mcp.tool()
-def crew_release_execute() -> dict:
-    """Queue release of verified merged main: backup, rehearse, migrate, deploy, verify.
+def crew_release_execute(repository: str | None = None, plan_digest: str | None = None) -> dict:
+    """Queue verified legacy release or a previously reviewed generic release plan.
 
-    No commands, SHAs, paths or arbitrary arguments. A separate root-owned agent
-    handles preflight, CI, backups, staging, and rollback in an audited job.
+    In generic mode show the exact repository, revision, production environment,
+    plan digest and effects from crew_release_plan and obtain explicit chat approval
+    before executing. No arbitrary workflow, command, path, or host credentials.
+    Do not replay uncertain dispatches; use crew_release_status.
     """
-    return release_gateway.call("start")
+    if repository is None and plan_digest is None:
+        return release_gateway.call("start")
+    if repository is None or plan_digest is None:
+        return {"ok": False, "error": "repository_and_plan_digest_required"}
+    return generic_release.start(repository, plan_digest)
 
 
 @mcp.tool()
-def crew_release_status() -> dict:
-    """Read the current verified release job's phase and outcome."""
-    return release_gateway.call("status")
+def crew_release_status(repository: str | None = None, revision: str | None = None) -> dict:
+    """Read legacy status or exact generic GitHub release and deployment evidence."""
+    if repository is None and revision is None:
+        return release_gateway.call("status")
+    if repository is None or revision is None:
+        return {"ok": False, "error": "repository_and_revision_required"}
+    return generic_release.status(repository, revision)
 # END REUSABLE CREW RELEASE
 
 
