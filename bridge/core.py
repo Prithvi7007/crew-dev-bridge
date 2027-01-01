@@ -155,11 +155,15 @@ def _git(*args: str, input: str | None = None, timeout: int = 30, private_crewai
         # Header is set only in this subprocess's environment, not in the
         # command line, the remote URL, or persisted Git configuration.
         auth_header = 'Authorization: Basic ' + base64.b64encode(('x-access-token:' + token).encode()).decode()
-        env.update(GIT_CONFIG_COUNT='1',
+        # Preserve production's isolated Git configuration and HTTPS-only
+        # transport without widening the repository-specific credential scope.
+        env.update(PATH='/usr/bin:/bin', GIT_CONFIG_GLOBAL='/dev/null',
+                   GIT_CONFIG_COUNT='1',
                    GIT_CONFIG_KEY_0='http.' + CREW_AI_REMOTE + '.extraHeader',
                    GIT_CONFIG_VALUE_0=auth_header)
+    transport = ('-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always') if private_crewai_fetch else ()
     proc = subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.pager=cat',
-                           '-c', 'diff.external=', *args], cwd=_workspace(),
+                           '-c', 'diff.external=', *transport, *args], cwd=_workspace(),
                           input=input, capture_output=True, text=True, timeout=timeout, env=env)
     if proc.returncode:
         if private_crewai_fetch:
@@ -355,6 +359,11 @@ def _snapshot(target: Path) -> None:
 
 
 def start_check(kind: str) -> dict:
+    # Existing CREW AI clients used 'pytest'. Route it to the dedicated
+    # backend check, but never treat it as the JavaScript check or bypass
+    # the independently required checks at commit time.
+    if _ACTIVE_REPOSITORY.get() == 'crew-ai' and kind == 'pytest':
+        kind = 'crew_ai_backend_tests'
     checks = {'crew_games': ('pytest', 'react_build'),
               'crew-dev-bridge': ('pytest', 'bridge_syntax'),
               'wedding': ('pytest', 'wedding_syntax'),
