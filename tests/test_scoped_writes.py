@@ -158,3 +158,26 @@ def test_revoked_before_publication_is_denied(workspace, approved, monkeypatch):
         write(approved)
     assert (workspace / 'README.md').read_bytes() == b'hello\n'
     assert not list(workspace.glob('.bridge-*'))
+
+
+def test_restored_bai_tool_registrations_use_existing_exact_scope_gate(workspace, monkeypatch):
+    import ast
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / 'bridge' / 'server.py').read_text()
+    module = ast.parse(source)
+    names = {'crew_write_file_scoped', 'crew_verify_file_scoped'}
+    functions = [node for node in module.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert {node.name for node in functions} == names
+    for node in functions:
+        assert any(ast.unparse(d) == 'mcp.tool()' for d in node.decorator_list)
+        node.decorator_list = []
+    namespace = {'scoped_writes': scoped_writes}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), '<scoped registrations>', 'exec'), namespace)
+    monkeypatch.delenv(scoped_writes.ENV, raising=False)
+    scope = {**SCOPE, 'head': git(workspace, 'rev-parse', 'HEAD')}
+    with pytest.raises(core.BridgeError, match='not operator approved'):
+        namespace['crew_write_file_scoped'](**scope, content='unauthorized', expected_sha256=hashlib.sha256(b'hello\\n').hexdigest())
+    with pytest.raises(core.BridgeError, match='not operator approved'):
+        namespace['crew_verify_file_scoped'](**scope)
+    assert (workspace / 'README.md').read_text() == 'hello\\n'
