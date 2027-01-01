@@ -20,7 +20,6 @@ import stat
 import struct
 import subprocess
 import threading
-import tempfile
 import time
 from urllib import request as urllib_request
 from urllib.parse import urlsplit, urlunsplit, unquote
@@ -41,9 +40,6 @@ DB_SCRATCH = "crew_release_verify"
 VALID_SHA = re.compile(r"[a-f0-9]{40}\Z")
 VALID_REV = re.compile(r"v[a-z0-9_]+\Z")
 STATUS_LIMIT = 4096
-OPERATOR_CONFIG = Path("/etc/crew-release/operator.json")
-TARGET = re.compile(r"[a-z][a-z0-9-]{0,35}\Z")
-PLAN_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 _lock = threading.Lock()
 _active = False
 
@@ -601,180 +597,8 @@ def plan():
                       else "preflight_unavailable")
 
 
-def _protected(path, private=False, limit=2*1024*1024):
-    if path.resolve() != path:
-        raise ReleaseError("unsafe_operator_path")
-    for parent in path.parents:
-        info=parent.lstat()
-        if info.st_uid!=0 or not stat.S_ISDIR(info.st_mode) or info.st_mode&0o022:
-            raise ReleaseError("unsafe_operator_parent")
-    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
-    with os.fdopen(fd,"rb") as f:
-        info=os.fstat(f.fileno())
-        if info.st_uid!=0 or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_mode&(0o077 if private else 0o022) or not 0<info.st_size<=limit:
-            raise ReleaseError("unsafe_operator_file")
-        raw=f.read(limit+1)
-        if len(raw)!=info.st_size:
-            raise ReleaseError("operator_file_changed")
-        return raw
-
-
-def _operator_config():
-    cfg=json.loads(_protected(OPERATOR_CONFIG,True,16384))
-    if type(cfg) is not dict or set(cfg)!={"version","python","operator","operator_sha256","targets"} or cfg["version"]!="crew-bridge-delivery/v1":
-        raise ReleaseError("invalid_operator_configuration")
-    if not re.fullmatch(r"/opt/crew-operator-[a-f0-9]{8}/crew-operator\.pyz",cfg["operator"]) or not re.fullmatch(r"/opt/crew-operator-[a-f0-9]{8}/venv/bin/python",cfg["python"]):
-        raise ReleaseError("invalid_existing_operator_identity")
-    if hashlib.sha256(_protected(Path(cfg["operator"]))).hexdigest()!=cfg["operator_sha256"]:
-        raise ReleaseError("existing_operator_drift")
-    interpreter=Path(cfg["python"])
-    for parent in interpreter.parents:
-        i=parent.lstat()
-        if i.st_uid!=0 or not stat.S_ISDIR(i.st_mode) or i.st_mode&0o022:
-            raise ReleaseError("unsafe_operator_interpreter")
-    real=interpreter.resolve(strict=True)
-    _protected(real,limit=64*1024*1024)
-    if type(cfg["targets"]) is not list or len(cfg["targets"])>32 or any(type(v) is not str or not TARGET.fullmatch(v) for v in cfg["targets"]) or len(cfg["targets"])!=len(set(cfg["targets"])):
-        raise ReleaseError("invalid_operator_allowlist")
-    return cfg
-
-
-def _operator_call(cfg, action, target, plan_digest=None):
-    if action not in ("inspect","delivery-plan","deliver","status") or target not in cfg["targets"]:
-        raise ReleaseError("operator_request_not_allowed")
-    argv=[cfg["python"],"-I",cfg["operator"],action,target]
-    if plan_digest is not None:
-        if not PLAN_DIGEST.fullmatch(plan_digest):
-            raise ReleaseError("invalid_plan_digest")
-        argv.extend(["--expected-plan",plan_digest])
-    # Fixed argv; no shell, paths, credentials, approval text or commands from MCP.
-    p=subprocess.run(argv,cwd="/",env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LANG":"C","HOME":"/root"},
-                     stdin=subprocess.DEVNULL,capture_output=True,timeout=950 if action=="deliver" else 90)
-    if p.returncode or len(p.stdout)>32768:
-        raise ReleaseError("operator_blocked_or_failed")
-    obj=json.loads(p.stdout)
-    if type(obj) is not dict:
-        raise ReleaseError("invalid_operator_response")
-    return obj
-
-
-def _operator_state():
-    path=STATE_DIR/"operator-status.json"
-    if not path.exists() and not path.is_symlink():return {"state":"idle"}
-    obj=json.loads(_protected(path,True,32768))
-    if type(obj) is not dict or obj.get("state") not in ("idle","queued","running","passed","failed","interrupted","awaiting-oauth"):
-        raise ReleaseError("invalid_operator_journal")
-    return obj
-
-
-def _save_operator(state):
-    with tempfile.NamedTemporaryFile(dir=STATE_DIR,delete=False) as f:
-        tmp=Path(f.name)
-        os.fchmod(f.fileno(),0o600)
-        f.write(json.dumps(state,sort_keys=True,separators=(",",":")).encode())
-        f.flush();os.fsync(f.fileno())
-    try:
-        os.replace(tmp,STATE_DIR/"operator-status.json")
-        fd=os.open(STATE_DIR,os.O_DIRECTORY|os.O_NOFOLLOW)
-        try:os.fsync(fd)
-        finally:os.close(fd)
-    finally:
-        if tmp.exists():tmp.unlink()
-
-
-def _operator_busy():
-    return _operator_state().get("state") in ("queued","running","interrupted","awaiting-oauth")
-
-
-def _run_operator(job,target,digest,cfg):
-    global _active
-    state={"job_id":job,"target":target,"plan_digest":digest,"state":"running"}
-    try:
-        _save_operator(state)
-        if _operator_config()!=cfg:
-            raise ReleaseError("operator_configuration_changed")
-        r=_operator_call(cfg,"deliver",target,digest)
-        phase=r.get("phase")
-        rev=r.get("revision")
-        if phase not in ("healthy","awaiting-oauth") or type(rev) is not str or not VALID_SHA.fullmatch(rev):
-            raise ReleaseError("operator_health_unproved")
-        _save_operator({**state,"state":"passed" if phase=="healthy" else "awaiting-oauth","revision":rev})
-    except Exception:
-        # Consult the same root journal on a known failure. Never replay a
-        # mutation; only a proven terminal failure permits a later new release.
-        try:
-            if _operator_config()!=cfg:
-                raise ReleaseError("operator_configuration_changed")
-            observed=_operator_call(cfg,"status",target,digest)
-            phase=observed.get("phase")
-            if phase in ("enrolled","stage-failed","rolled-back","withdrawn"):
-                _save_operator({**state,"state":"failed","operator_phase":phase})
-            else:
-                _save_operator({**state,"state":"interrupted","error":"inspect_existing_operator_journal"})
-        except Exception:
-            _save_operator({**state,"state":"interrupted","error":"inspect_existing_operator_journal"})
-    finally:
-        with _lock:_active=False
-
-
-def _dispatch_operator(data):
-    global _active
-    op,target=data.get("operation"),data.get("target")
-    fields={"operation","target"}|({"plan_digest"} if op=="start" else set())
-    if set(data)!=fields or op not in ("capabilities","plan","start","status") or type(target) is not str or not TARGET.fullmatch(target):
-        return _reply(False,error="invalid_operator_request")
-    try:
-        cfg=_operator_config()
-        if target not in cfg["targets"]:
-            raise ReleaseError("target_not_enrolled")
-        if op=="capabilities":
-            v=_operator_call(cfg,"inspect",target)
-            return _reply(True,target=target,plan_digest=v["plan"],release_agent="existing_operator")
-        if op=="status":
-            state=_operator_state()
-            # Status of other targets must not be disclosed.
-            if state.get("target")!=target:return _reply(True,target=target,state="idle")
-            if state["state"] in ("interrupted","awaiting-oauth"):
-                # Exact journal reconciliation only; no mutation is replayed.
-                with _lock:
-                    observed=_operator_call(cfg,"status",target,state["plan_digest"])
-                    phase=observed.get("phase")
-                    rev=observed.get("revision")
-                    if phase=="healthy" and type(rev) is str and VALID_SHA.fullmatch(rev):
-                        state={**state,"state":"passed","revision":rev}
-                        state.pop("error",None)
-                        _save_operator(state)
-                    elif phase in ("stage-failed","rolled-back","withdrawn"):
-                        state={**state,"state":"failed","operator_phase":phase}
-                        _save_operator(state)
-            return _reply(True,**state)
-        with _lock:
-            if _active or _operator_busy() or _read().get("state") in ("running","interrupted"):
-                return _reply(False,error="release_already_running_or_interrupted")
-            current=_operator_call(cfg,"inspect",target)
-            digest=current.get("plan")
-            if type(digest) is not str or not PLAN_DIGEST.fullmatch(digest):
-                raise ReleaseError("invalid_operator_plan")
-            if op=="plan":
-                r=_operator_call(cfg,"delivery-plan",target,digest)
-                if r.get("phase")!="awaiting-owner-approval" or r.get("approval_binding",{}).get("plan")!=digest:
-                    raise ReleaseError("operator_plan_unproved")
-                return _reply(True,target=target,plan_digest=digest,**r)
-            if data["plan_digest"]!=digest:
-                return _reply(False,error="reviewed_plan_changed")
-            job=hashlib.sha256(os.urandom(32)).hexdigest()[:32]
-            _save_operator({"job_id":job,"target":target,"plan_digest":digest,"state":"queued"})
-            _active=True
-            threading.Thread(target=_run_operator,args=(job,target,digest,cfg),daemon=True).start()
-        return _reply(True,job_id=job,state="queued",target=target,plan_digest=digest)
-    except (OSError, ValueError, ReleaseError, KeyError, TypeError, subprocess.SubprocessError):
-        return _reply(False,error="enrolled_operator_unavailable")
-
-
 def dispatch(data):
     global _active
-    if isinstance(data,dict) and "target" in data:
-        return _dispatch_operator(data)
     if not isinstance(data, dict) or set(data) != {"operation"}:
         return _reply(False, error="invalid_request")
     op = data["operation"]
@@ -789,7 +613,7 @@ def dispatch(data):
         return _reply(True, **_read())
     if op == "start":
         with _lock:
-            if _active or _read().get("state") == "running" or _operator_busy():
+            if _active or _read().get("state") == "running":
                 return _reply(False, error="release_already_running_or_interrupted")
             _active = True
             job = hashlib.sha256(os.urandom(32)).hexdigest()[:20]
@@ -838,9 +662,6 @@ def main():
         _save({**_read(), "state": "interrupted",
                "error": "host_service_restart_during_release"})
     os.umask(0o077)
-    prior=_operator_state()
-    if prior.get("state") in ("queued","running"):
-        _save_operator({**prior,"state":"interrupted","error":"host_service_restart_during_delivery"})
     with Server(str(SOCKET), Handler) as server:
         SOCKET.chmod(0o660)
         server.serve_forever(poll_interval=.5)
