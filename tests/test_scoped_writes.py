@@ -176,8 +176,9 @@ def test_restored_bai_tool_registrations_use_existing_exact_scope_gate(workspace
     exec(compile(ast.Module(body=functions, type_ignores=[]), '<scoped registrations>', 'exec'), namespace)
     monkeypatch.delenv(scoped_writes.ENV, raising=False)
     scope = {**SCOPE, 'head': git(workspace, 'rev-parse', 'HEAD')}
+    before = (workspace / 'README.md').read_bytes()
     with pytest.raises(core.BridgeError, match='not operator approved'):
-        namespace['crew_write_file_scoped'](**scope, content='unauthorized', expected_sha256=hashlib.sha256(b'hello\\n').hexdigest())
+        namespace['crew_write_file_scoped'](**scope, content='unauthorized', expected_sha256=hashlib.sha256(before).hexdigest())
     with pytest.raises(core.BridgeError, match='not operator approved'):
         namespace['crew_verify_file_scoped'](**scope)
-    assert (workspace / 'README.md').read_text() == 'hello\\n'
+    assert (workspace / 'README.md').read_bytes() == before
